@@ -28,5 +28,23 @@
     "question": "我有 React 或 TypeScript 的開發經驗嗎？",
     "expected_memory_id": 5,
     "kind": "keyword"
+  },
+  {
+    "name": "即時天氣應拒絕",
+    "question": "台北明天天氣如何？",
+    "expected_memory_id": null,
+    "kind": "negative"
+  },
+  {
+    "name": "晚餐推薦應拒絕",
+    "question": "請推薦今天的晚餐。",
+    "expected_memory_id": null,
+    "kind": "negative"
+  },
+  {
+    "name": "親自練習語意改寫",
+    "question": "接下來我應該自己動手做什麼？",
+    "expected_memory_id": 6,
+    "kind": "semantic"
   }
 ]

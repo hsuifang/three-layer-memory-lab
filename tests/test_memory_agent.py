@@ -3,8 +3,10 @@ import unittest
 from pathlib import Path
 
 from memory_agent import build_context
-from memory_store import build_match_query, rebuild_index, search
-from evaluate_search import evaluate, metrics
+from memory_store import build_match_query, load_memories, rebuild_index, search
+from evaluate_search import evaluate, metrics, rejection_rate
+from embedding_store import normalize
+from hybrid_search import reciprocal_rank
 
 
 class MemoryAgentTests(unittest.TestCase):
@@ -46,7 +48,7 @@ class MemoryAgentTests(unittest.TestCase):
     def test_fts5_database_can_be_rebuilt(self):
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "test.db"
-            self.assertEqual(rebuild_index(database), 5)
+            self.assertEqual(rebuild_index(database), len(load_memories()))
             rows = search("Hybrid RAG 論文", database=database)
             self.assertEqual(rows[0]["memory_id"], 2)
 
@@ -56,7 +58,21 @@ class MemoryAgentTests(unittest.TestCase):
             result for result in fts5_results if result.kind == "semantic"
         ]
         self.assertTrue(all(result.rank is None for result in semantic_results))
-        self.assertEqual(metrics(fts5_results), (0.6, 0.6))
+        hit_at_3, mrr = metrics(fts5_results)
+        self.assertLess(hit_at_3, 1.0)
+        self.assertLess(mrr, 1.0)
+
+    def test_embedding_vectors_are_normalized(self):
+        vector = normalize([3.0, 4.0])[0]
+        self.assertAlmostEqual(float(vector @ vector), 1.0)
+
+    def test_reciprocal_rank_rewards_higher_ranks(self):
+        self.assertGreater(reciprocal_rank(1), reciprocal_rank(2))
+        self.assertGreater(reciprocal_rank(1, 1.1), reciprocal_rank(1, 1.0))
+
+    def test_lexical_strategies_reject_negative_cases(self):
+        results = evaluate("fts5")
+        self.assertEqual(rejection_rate(results), 1.0)
 
 
 if __name__ == "__main__":

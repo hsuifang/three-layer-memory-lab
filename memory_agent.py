@@ -9,6 +9,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+from embedding_store import DEFAULT_MIN_SCORE, MODEL_NAME
+from embedding_store import rebuild_index as rebuild_embedding_index
+from embedding_store import search as search_embeddings
+from hybrid_search import search as search_hybrid
 from memory_store import build_match_query, rebuild_index, search as search_fts5
 
 
@@ -30,6 +34,7 @@ class SearchResult:
     source: str
     content: str
     score: float
+    details: str | None = None
 
 
 def select_sources(question: str) -> dict[str, bool]:
@@ -79,6 +84,35 @@ def search_memories_fts5(question: str, limit: int = 3) -> list[SearchResult]:
     ]
 
 
+def search_memories_embedding(question: str, limit: int = 3) -> list[SearchResult]:
+    return [
+        SearchResult(
+            source=f"memory:{result.memory_id} ({result.date})",
+            content=result.content,
+            score=result.score,
+        )
+        for result in search_embeddings(question, limit, min_score=DEFAULT_MIN_SCORE)
+    ]
+
+
+def search_memories_hybrid(question: str, limit: int = 3) -> list[SearchResult]:
+    return [
+        SearchResult(
+            source=f"memory:{result.memory_id} ({result.date})",
+            content=result.content,
+            score=result.score,
+            details=(
+                f"fts5_rank={result.fts5_rank or '-'}, "
+                f"embedding_rank={result.embedding_rank or '-'}, "
+                f"cosine={result.embedding_score:.6f}"
+                if result.embedding_score is not None
+                else f"fts5_rank={result.fts5_rank or '-'}, embedding_rank=-"
+            ),
+        )
+        for result in search_hybrid(question, limit)
+    ]
+
+
 def search_memories(
     question: str,
     limit: int = 3,
@@ -88,6 +122,10 @@ def search_memories(
         return search_memories_keyword(question, limit)
     if strategy == "fts5":
         return search_memories_fts5(question, limit)
+    if strategy == "embedding":
+        return search_memories_embedding(question, limit)
+    if strategy == "hybrid":
+        return search_memories_hybrid(question, limit)
     raise ValueError(f"Unknown memory search strategy: {strategy}")
 
 
@@ -146,6 +184,7 @@ def build_context(
         "routes": routes,
         "memory_search": memory_search,
         "fts5_query": build_match_query(question) if memory_search == "fts5" else None,
+        "embedding_model": MODEL_NAME if memory_search in {"embedding", "hybrid"} else None,
         "memories": memories,
         "knowledge": knowledge,
     }
@@ -165,10 +204,14 @@ def print_trace(question: str, memory_search: str = "fts5") -> None:
     print(f"strategy: {trace['memory_search']}")
     if trace["fts5_query"] is not None:
         print(f"MATCH query: {trace['fts5_query'] or '（沒有可搜尋詞）'}")
+    if trace["embedding_model"] is not None:
+        print(f"model: {trace['embedding_model']}")
     memories = trace["memories"]
     if memories:
         for item in memories:
             print(f"[{item.score:.6f}] {item.source}: {item.content}")
+            if item.details:
+                print(f"  evidence: {item.details}")
     else:
         print("（沒有相關結果）")
 
@@ -189,7 +232,7 @@ def main() -> None:
     parser.add_argument("question", nargs="*", help="要送入 agent 的問題")
     parser.add_argument(
         "--memory-search",
-        choices=("keyword", "fts5"),
+        choices=("keyword", "fts5", "embedding", "hybrid"),
         default="fts5",
         help="External Memory 搜尋方式（預設：fts5）",
     )
@@ -198,10 +241,19 @@ def main() -> None:
         action="store_true",
         help="從 memories.json 重建 memory.db 後結束",
     )
+    parser.add_argument(
+        "--rebuild-embedding-index",
+        action="store_true",
+        help="從 memories.json 重建 memory_embeddings.npz 後結束",
+    )
     args = parser.parse_args()
     if args.rebuild_memory_index:
         count = rebuild_index()
         print(f"已重建 memory.db，共索引 {count} 筆記憶。")
+        return
+    if args.rebuild_embedding_index:
+        count = rebuild_embedding_index()
+        print(f"已重建 memory_embeddings.npz，共索引 {count} 筆記憶。")
         return
     question = " ".join(args.question).strip() or input("請輸入問題：").strip()
     if not question:

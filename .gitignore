@@ -1,3 +1,7 @@
 memory.db
+memory_embeddings.npz
+.model-cache/
+.venv/
+*.ses
 __pycache__/
 *.pyc
