@@ -2,6 +2,9 @@ memory.db
 memory_embeddings.npz
 .model-cache/
 .venv/
+.env
+.env.*
+!.env.example
 *.ses
 __pycache__/
 *.pyc

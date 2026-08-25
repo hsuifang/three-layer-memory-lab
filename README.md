@@ -8,7 +8,7 @@
 - `memory_embeddings.npz`：由 JSON 建立的本機向量索引
 - `knowledge/`：只有 routing 規則判定需要時才搜尋的 World Knowledge
 
-執行時會印出 routing 決策、召回內容、相關分數、知識段落與最終 context。目前不會呼叫 LLM，也未直接整合 Hermes、Mnemosyne 或 Hindsight，讓 retrieval 問題不會被模型回答掩蓋，適合作為理解記憶分層與 context engineering 的起點。
+執行時會印出 routing 決策、召回內容、相關分數、知識段落與最終 context。除了單獨觀察 retrieval，也能選擇呼叫 OpenAI Responses API，比較沒有記憶與加入三層 context 後的回答。專案尚未直接整合 Hermes、Mnemosyne 或 Hindsight，適合作為理解記憶分層與 context engineering 的起點。
 
 ## 安裝
 
@@ -33,6 +33,35 @@ uv run python memory_agent.py
 ```
 
 程式依序印出 routing、三層資料與最後組裝完成的 context。
+
+## 呼叫 LLM 與 A/B 比較
+
+複製環境設定範例並在本機填入 API key；`.env` 已由 Git 排除：
+
+```bash
+cp .env.example .env
+```
+
+```dotenv
+OPENAI_API_KEY=your_api_key
+OPENAI_MODEL=gpt-5.6-sol
+```
+
+只使用完整三層 context 呼叫一次 OpenAI Responses API：
+
+```bash
+uv run python memory_agent.py --memory-search hybrid --call-llm \
+  "根據我的論文背景，用我偏好的語氣，向面試官解釋 Hybrid RAG。"
+```
+
+執行有／無記憶 A/B 比較會呼叫 API 兩次：
+
+```bash
+uv run python memory_agent.py --memory-search hybrid --compare-context \
+  "根據我的論文背景，用我偏好的語氣，向面試官解釋 Hybrid RAG。"
+```
+
+兩次請求使用相同 model、instructions 與問題，差別只有是否加入三層 context。程式會印出兩個回答與各自的 token usage。API 請求設定 `store=False`，但仍會將本次 context 傳送至 OpenAI 並產生 API 用量。
 
 ## External Memory 搜尋
 
@@ -128,12 +157,26 @@ uv run python -m unittest discover -s tests -v
 
 - 目前提供 substring keyword matching、SQLite FTS5 與本機 embedding 搜尋。
 - keyword 分數是命中數，FTS5 分數來自 BM25；兩者都不是機率，也不能直接互相比較。
-- embedding 分數是 cosine similarity。它可以找語意相近的文字，但一定會排出候選結果，目前尚未設定最低相關門檻。
+- embedding 分數是 cosine similarity。它可以找語意相近的文字，但相關門檻 `0.25` 只依目前的小型資料集校準，不能直接套用到其他資料。
 - SQLite 預設的 `unicode61` tokenizer 不會替中文完整斷詞，因此 FTS5 索引仍使用 `memories.json` 中的人工 keywords。
 - World Knowledge 的 chunking 只是依 Markdown 空白段落切分。
-- 程式只建立 context，不負責呼叫 LLM。
+- rule-based routing 仍依賴人工維護的關鍵字，尚未處理所有問題類型。
+- Hybrid Retrieval 可能召回語意相近但對當前回答幫助有限的記憶，仍需要更好的篩選或 reranking。
 
-下一階段可實作 hybrid retrieval，合併 FTS5 與 embedding 的排序，再使用相同問題比較召回結果。
+## 實驗 Memo：留給下一階段的問題
+
+這個最小實驗已驗證：Agent 的重要工作，是從固定偏好、相關過往記憶與領域知識中，組合出適合目前問題的 context。A/B 測試也顯示，沒有記憶時，LLM 只能提供通用的 Hybrid RAG 說明；加入三層 context 後，回答才會準確連結 ifang 的財務問答論文、NL2SQL、向量檢索與表達偏好。
+
+同時也留下了一個值得追查的現象：檢索結果中出現「偏好先用小型實驗理解新技術」，雖然語意上與 ifang 有關，卻不是回答論文問題所必需的內容。這表示「成功召回」不等於「值得放進 context」，也是下一階段要處理的核心問題。
+
+明天再做四件事：
+
+1. **降低召回雜訊**：觀察無關記憶為何進入前三名，嘗試調整門檻、top-k 或加入 reranking。
+2. **逐層消融測試**：分別移除 Built-in、External 與 World Knowledge，比較每一層對答案的實際影響。
+3. **設計 Memory 寫入流程**：定義什麼內容值得長期保存，以及新增、更新、去重與刪除的規則。
+4. **比較正式 Memory Provider**：完成基本流程後，再評估 Mnemosyne 或 Hindsight 如何接手 recall、關聯與 reflection。
+
+另外，LLM 本身原本就知道 Hybrid RAG，因此目前的測試無法完全隔離 World Knowledge 的貢獻。後續可以加入模型不可能預先知道的虛構規格或專案內部知識，做更嚴格的 knowledge retrieval 測試。
 
 ## 參考來源
 
@@ -144,3 +187,5 @@ uv run python -m unittest discover -s tests -v
 - [Hindsight 論文](https://arxiv.org/abs/2512.12818)
 - [SQLite FTS5 官方文件](https://www.sqlite.org/fts5.html)
 - [FastEmbed](https://github.com/qdrant/fastembed)
+- [OpenAI API quickstart](https://developers.openai.com/api/docs/quickstart)
+- [OpenAI Responses API](https://developers.openai.com/api/reference/resources/responses)

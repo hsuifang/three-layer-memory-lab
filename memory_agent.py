@@ -13,6 +13,7 @@ from embedding_store import DEFAULT_MIN_SCORE, MODEL_NAME
 from embedding_store import rebuild_index as rebuild_embedding_index
 from embedding_store import search as search_embeddings
 from hybrid_search import search as search_hybrid
+from llm_client import baseline_context, generate_answer, print_llm_result
 from memory_store import build_match_query, rebuild_index, search as search_fts5
 
 
@@ -191,7 +192,7 @@ def build_context(
     return context, trace
 
 
-def print_trace(question: str, memory_search: str = "fts5") -> None:
+def print_trace(question: str, memory_search: str = "fts5") -> str:
     context, trace = build_context(question, memory_search)
     print("=== Routing Decision ===")
     for name, enabled in trace["routes"].items():
@@ -225,6 +226,7 @@ def print_trace(question: str, memory_search: str = "fts5") -> None:
 
     print("\n=== Final Context ===")
     print(context)
+    return context
 
 
 def main() -> None:
@@ -246,6 +248,21 @@ def main() -> None:
         action="store_true",
         help="從 memories.json 重建 memory_embeddings.npz 後結束",
     )
+    llm_group = parser.add_mutually_exclusive_group()
+    llm_group.add_argument(
+        "--call-llm",
+        action="store_true",
+        help="將完整 context 送到 OpenAI Responses API",
+    )
+    llm_group.add_argument(
+        "--compare-context",
+        action="store_true",
+        help="比較只有問題與完整三層 context 的兩次回答",
+    )
+    parser.add_argument(
+        "--model",
+        help="覆寫 .env 中的 OPENAI_MODEL",
+    )
     args = parser.parse_args()
     if args.rebuild_memory_index:
         count = rebuild_index()
@@ -258,7 +275,18 @@ def main() -> None:
     question = " ".join(args.question).strip() or input("請輸入問題：").strip()
     if not question:
         parser.error("問題不可為空白")
-    print_trace(question, args.memory_search)
+    context = print_trace(question, args.memory_search)
+    if args.compare_context:
+        no_memory_context = baseline_context(question)
+        print("\n=== Baseline Context: without memory ===")
+        print(no_memory_context)
+        without_memory = generate_answer(no_memory_context, args.model)
+        with_memory = generate_answer(context, args.model)
+        print_llm_result("without memory", without_memory)
+        print_llm_result("with three-layer context", with_memory)
+    elif args.call_llm:
+        result = generate_answer(context, args.model)
+        print_llm_result("with three-layer context", result)
 
 
 if __name__ == "__main__":

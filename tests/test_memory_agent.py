@@ -7,6 +7,7 @@ from memory_store import build_match_query, load_memories, rebuild_index, search
 from evaluate_search import evaluate, metrics, rejection_rate
 from embedding_store import normalize
 from hybrid_search import reciprocal_rank
+from llm_client import baseline_context, validate_api_key
 
 
 class MemoryAgentTests(unittest.TestCase):
@@ -73,6 +74,18 @@ class MemoryAgentTests(unittest.TestCase):
     def test_lexical_strategies_reject_negative_cases(self):
         results = evaluate("fts5")
         self.assertEqual(rejection_rate(results), 1.0)
+
+    def test_baseline_context_contains_only_current_question(self):
+        context = baseline_context("測試問題")
+        self.assertEqual(context, "[Current Question]\n測試問題")
+        self.assertNotIn("Memory", context)
+
+    def test_api_key_must_not_contain_non_ascii_characters(self):
+        with self.assertRaisesRegex(RuntimeError, "非 ASCII"):
+            validate_api_key("sk-你的-api-key")
+
+    def test_ascii_api_key_passes_local_validation(self):
+        validate_api_key("sk-test-only")
 
 
 if __name__ == "__main__":
