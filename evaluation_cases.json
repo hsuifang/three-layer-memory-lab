@@ -1,0 +1,32 @@
+[
+  {
+    "name": "論文直接命中",
+    "question": "請說明我的 Hybrid RAG 論文背景。",
+    "expected_memory_id": 2,
+    "kind": "keyword"
+  },
+  {
+    "name": "面試偏好直接命中",
+    "question": "幫我寫一段符合我偏好的面試回覆。",
+    "expected_memory_id": 3,
+    "kind": "keyword"
+  },
+  {
+    "name": "真人語氣改寫",
+    "question": "請幫我寫得像真人一點。",
+    "expected_memory_id": 3,
+    "kind": "semantic"
+  },
+  {
+    "name": "論文技術改寫",
+    "question": "我的研究如何結合結構化查詢和語意檢索？",
+    "expected_memory_id": 2,
+    "kind": "semantic"
+  },
+  {
+    "name": "前端經驗直接命中",
+    "question": "我有 React 或 TypeScript 的開發經驗嗎？",
+    "expected_memory_id": 5,
+    "kind": "keyword"
+  }
+]

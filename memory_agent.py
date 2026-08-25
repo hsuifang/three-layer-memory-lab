@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+from memory_store import build_match_query, rebuild_index, search as search_fts5
+
 
 ROOT = Path(__file__).parent
 KNOWLEDGE_ROUTING_KEYWORDS = (
@@ -27,7 +29,7 @@ KNOWLEDGE_ROUTING_KEYWORDS = (
 class SearchResult:
     source: str
     content: str
-    score: int
+    score: float
 
 
 def select_sources(question: str) -> dict[str, bool]:
@@ -48,7 +50,7 @@ def keyword_score(question: str, keywords: Iterable[str]) -> int:
     return sum(keyword.casefold() in normalized for keyword in keywords)
 
 
-def search_memories(question: str, limit: int = 3) -> list[SearchResult]:
+def search_memories_keyword(question: str, limit: int = 3) -> list[SearchResult]:
     memories = json.loads((ROOT / "memories.json").read_text(encoding="utf-8"))
     results = [
         SearchResult(
@@ -62,6 +64,31 @@ def search_memories(question: str, limit: int = 3) -> list[SearchResult]:
         (result for result in results if result.score > 0),
         key=lambda result: (-result.score, result.source),
     )[:limit]
+
+
+def search_memories_fts5(question: str, limit: int = 3) -> list[SearchResult]:
+    return [
+        SearchResult(
+            source=f"memory:{row['memory_id']} ({row['date']})",
+            content=row["content"],
+            # SQLite's BM25 is lower-is-better. Negating it keeps our trace's
+            # convention that a larger displayed relevance is better.
+            score=-row["bm25_score"],
+        )
+        for row in search_fts5(question, limit)
+    ]
+
+
+def search_memories(
+    question: str,
+    limit: int = 3,
+    strategy: str = "fts5",
+) -> list[SearchResult]:
+    if strategy == "keyword":
+        return search_memories_keyword(question, limit)
+    if strategy == "fts5":
+        return search_memories_fts5(question, limit)
+    raise ValueError(f"Unknown memory search strategy: {strategy}")
 
 
 def _document_keywords(path: Path, text: str) -> set[str]:
@@ -92,10 +119,17 @@ def search_knowledge(question: str, limit: int = 2) -> list[SearchResult]:
     return sorted(results, key=lambda result: (-result.score, result.source))[:limit]
 
 
-def build_context(question: str) -> tuple[str, dict[str, object]]:
+def build_context(
+    question: str,
+    memory_search: str = "fts5",
+) -> tuple[str, dict[str, object]]:
     routes = select_sources(question)
     profile = (ROOT / "user.md").read_text(encoding="utf-8").strip()
-    memories = search_memories(question) if routes["external_memory"] else []
+    memories = (
+        search_memories(question, strategy=memory_search)
+        if routes["external_memory"]
+        else []
+    )
     knowledge = search_knowledge(question) if routes["world_knowledge"] else []
 
     memory_text = "\n".join(f"- {item.content}" for item in memories) or "（沒有相關結果）"
@@ -110,14 +144,16 @@ def build_context(question: str) -> tuple[str, dict[str, object]]:
     )
     trace: dict[str, object] = {
         "routes": routes,
+        "memory_search": memory_search,
+        "fts5_query": build_match_query(question) if memory_search == "fts5" else None,
         "memories": memories,
         "knowledge": knowledge,
     }
     return context, trace
 
 
-def print_trace(question: str) -> None:
-    context, trace = build_context(question)
+def print_trace(question: str, memory_search: str = "fts5") -> None:
+    context, trace = build_context(question, memory_search)
     print("=== Routing Decision ===")
     for name, enabled in trace["routes"].items():
         print(f"{name}: {enabled}")
@@ -126,10 +162,13 @@ def print_trace(question: str) -> None:
     print((ROOT / "user.md").read_text(encoding="utf-8").strip())
 
     print("\n=== External Memory ===")
+    print(f"strategy: {trace['memory_search']}")
+    if trace["fts5_query"] is not None:
+        print(f"MATCH query: {trace['fts5_query'] or '（沒有可搜尋詞）'}")
     memories = trace["memories"]
     if memories:
         for item in memories:
-            print(f"[{item.score}] {item.source}: {item.content}")
+            print(f"[{item.score:.6f}] {item.source}: {item.content}")
     else:
         print("（沒有相關結果）")
 
@@ -148,11 +187,26 @@ def print_trace(question: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("question", nargs="*", help="要送入 agent 的問題")
+    parser.add_argument(
+        "--memory-search",
+        choices=("keyword", "fts5"),
+        default="fts5",
+        help="External Memory 搜尋方式（預設：fts5）",
+    )
+    parser.add_argument(
+        "--rebuild-memory-index",
+        action="store_true",
+        help="從 memories.json 重建 memory.db 後結束",
+    )
     args = parser.parse_args()
+    if args.rebuild_memory_index:
+        count = rebuild_index()
+        print(f"已重建 memory.db，共索引 {count} 筆記憶。")
+        return
     question = " ".join(args.question).strip() or input("請輸入問題：").strip()
     if not question:
         parser.error("問題不可為空白")
-    print_trace(question)
+    print_trace(question, args.memory_search)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,10 @@
+import tempfile
 import unittest
+from pathlib import Path
 
-from memory_agent import build_context, select_sources
+from memory_agent import build_context
+from memory_store import build_match_query, rebuild_index, search
+from evaluate_search import evaluate, metrics
 
 
 class MemoryAgentTests(unittest.TestCase):
@@ -32,6 +36,27 @@ class MemoryAgentTests(unittest.TestCase):
     def test_unrelated_question_does_not_fake_recall(self):
         context, _ = build_context("今天天氣如何？")
         self.assertIn("（沒有相關結果）", context)
+
+    def test_fts5_query_is_explicit_and_observable(self):
+        query = build_match_query("請說明我的 Hybrid RAG 論文背景")
+        self.assertIn('"Hybrid RAG"', query)
+        self.assertIn('"論文"', query)
+        self.assertNotIn('"Hybrid" OR', query)
+
+    def test_fts5_database_can_be_rebuilt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "test.db"
+            self.assertEqual(rebuild_index(database), 5)
+            rows = search("Hybrid RAG 論文", database=database)
+            self.assertEqual(rows[0]["memory_id"], 2)
+
+    def test_evaluation_exposes_semantic_search_gap(self):
+        fts5_results = evaluate("fts5")
+        semantic_results = [
+            result for result in fts5_results if result.kind == "semantic"
+        ]
+        self.assertTrue(all(result.rank is None for result in semantic_results))
+        self.assertEqual(metrics(fts5_results), (0.6, 0.6))
 
 
 if __name__ == "__main__":
